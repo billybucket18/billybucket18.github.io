@@ -587,7 +587,11 @@ class MenuBar extends React.Component {
                                             onClick={this.handleClickImportJavaScript}
                                             isRtl={this.props.isRtl}
                                         >
-                                            Import JavaScript (.js)
+                                            <FormattedMessage
+                                                defaultMessage="Import JavaScript (.js)"
+                                                description="Menu item for importing JavaScript into the selected sprite"
+                                                id="scratchconnect.menuBar.importJavaScript"
+                                            />
                                         </MenuItem>
                                     </MenuSection>
                                 </MenuBarMenu>
