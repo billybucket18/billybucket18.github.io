@@ -54,7 +54,7 @@ const parseLiteral = expression => {
                 return value;
             }
         } catch (error) {
-            throw new Error(`Invalid string: ${text}`);
+            throw new Error(`Invalid string: ${text}`, {cause: error});
         }
     }
 
