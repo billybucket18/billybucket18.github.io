@@ -583,16 +583,6 @@ class MenuBar extends React.Component {
                                                 })}
                                             </MenuItem>
                                         ))}
-                                        <MenuItem
-                                            onClick={this.handleClickImportJavaScript}
-                                            isRtl={this.props.isRtl}
-                                        >
-                                            <FormattedMessage
-                                                defaultMessage="Import JavaScript (.js)"
-                                                description="Menu item for importing JavaScript into the selected sprite"
-                                                id="scratchconnect.menuBar.importJavaScript"
-                                            />
-                                        </MenuItem>
                                     </MenuSection>
                                 </MenuBarMenu>
                             </MenuLabel>
@@ -685,6 +675,16 @@ class MenuBar extends React.Component {
                                             onClick={this.props.onStartSelectingFileUpload}
                                         >
                                             {this.props.intl.formatMessage(sharedMessages.loadFromComputerTitle)}
+                                        </MenuItem>
+                                        <MenuItem
+                                            onClick={this.handleClickImportJavaScript}
+                                            isRtl={this.props.isRtl}
+                                        >
+                                            <FormattedMessage
+                                                defaultMessage="Import JavaScript (.js)"
+                                                description="Menu item for importing JavaScript into the selected sprite"
+                                                id="scratchconnect.menuBar.importJavaScript"
+                                            />
                                         </MenuItem>
                                         <SB3Downloader
                                             showSaveFilePicker={this.props.showSaveFilePicker}
