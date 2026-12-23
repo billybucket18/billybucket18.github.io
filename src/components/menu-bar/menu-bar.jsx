@@ -82,6 +82,8 @@ import {setFileHandle} from '../../reducers/tw.js';
 
 import collectMetadata from '../../lib/collect-metadata';
 
+import {importJavaScript} from '../../lib/js-to-scratch';
+
 import styles from './menu-bar.css';
 
 import remixIcon from './icon--remix.svg';
@@ -278,7 +280,9 @@ class MenuBar extends React.Component {
         input.addEventListener('change', async () => {
             const file = input.files && input.files[0];
 
-            if (!file) return;
+            if (!file) {
+                return;
+            }
 
             try {
                 const source = await file.text();
@@ -288,33 +292,23 @@ class MenuBar extends React.Component {
                     return;
                 }
 
-                const vm = this.props.vm;
-                const target = vm.editingTarget;
-
-                if (!target || target.isStage) {
-                    window.alert(
-                        'Please select a sprite before importing JavaScript.'
-                    );
-                    return;
-                }
-
-                console.log('JavaScript importer:', {
-                    filename: file.name,
+                const result = importJavaScript(
                     source,
-                    target: target.getName()
-                });
+                    this.props.vm
+                );
 
                 window.alert(
-                    `Successfully loaded ${file.name}!\n\n` +
-                    `Target sprite: ${target.getName()}\n\n` +
-                    'JavaScript-to-Scratch conversion is not implemented yet.'
+                    'JavaScript imported!\n\n' +
+                    `Statements: ${result.statements}\n` +
+                    `New variables: ${result.variables}\n\n` +
+                    'The generated blocks have been added to the selected sprite.'
                 );
 
             } catch (error) {
-                console.error('JavaScript import error:', error);
+                console.error('JavaScript import failed:', error);
 
                 window.alert(
-                    'Failed to read JavaScript file:\n' +
+                    'JavaScript import failed:\n\n' +
                     error.message
                 );
             }
