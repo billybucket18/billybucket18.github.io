@@ -209,6 +209,7 @@ class MenuBar extends React.Component {
             'handleClickPackager',
             'handleClickDesktopSettings',
             'handleClickRestorePoints',
+            'handleClickImportJavaScript',
             'handleClickSeeCommunity',
             'handleClickShare',
             'handleSetMode',
@@ -266,6 +267,60 @@ class MenuBar extends React.Component {
     handleClickRestorePoints () {
         this.props.onClickRestorePoints();
         this.props.onRequestCloseFile();
+    }
+    handleClickImportJavaScript () {
+        this.props.onRequestCloseFile();
+
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.js,.mjs,text/javascript';
+
+        input.addEventListener('change', async () => {
+            const file = input.files && input.files[0];
+
+            if (!file) return;
+
+            try {
+                const source = await file.text();
+
+                if (!source.trim()) {
+                    window.alert('The JavaScript file is empty.');
+                    return;
+                }
+
+                const vm = this.props.vm;
+                const target = vm.editingTarget;
+
+                if (!target || target.isStage) {
+                    window.alert(
+                        'Please select a sprite before importing JavaScript.'
+                    );
+                    return;
+                }
+
+                console.log('JavaScript importer:', {
+                    filename: file.name,
+                    source,
+                    target: target.getName()
+                });
+
+                window.alert(
+                    `Successfully loaded ${file.name}!\n\n` +
+                    `Target sprite: ${target.getName()}\n\n` +
+                    'JavaScript-to-Scratch conversion is not implemented yet.'
+                );
+
+            } catch (error) {
+                console.error('JavaScript import error:', error);
+
+                window.alert(
+                    'Failed to read JavaScript file:\n' +
+                    error.message
+                );
+            }
+        });
+
+        input.click();
     }
     handleClickSeeCommunity (waitForUpdate) {
         if (this.props.shouldSaveBeforeTransition()) {
@@ -528,6 +583,12 @@ class MenuBar extends React.Component {
                                                 })}
                                             </MenuItem>
                                         ))}
+                                        <MenuItem
+                                            onClick={this.handleClickImportJavaScript}
+                                            isRtl={this.props.isRtl}
+                                        >
+                                            Import JavaScript (.js)
+                                        </MenuItem>
                                     </MenuSection>
                                 </MenuBarMenu>
                             </MenuLabel>
