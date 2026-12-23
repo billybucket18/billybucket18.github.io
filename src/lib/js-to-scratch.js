@@ -1,16 +1,19 @@
 /*
- * ScratchConnect JavaScript importer
+ * ScratchConnect JavaScript-to-Scratch importer
  *
- * Version 1: Variable declarations and assignments.
+ * Version 2:
+ * - Variable declarations
+ * - Assignments
+ * - Arithmetic expressions
+ * - Variable references
+ * - Parentheses
+ * - Increment/decrement
  *
- * Converts a restricted subset of JavaScript into
- * Scratch Blocks XML.
- *
- * Does not execute imported JavaScript.
+ * Produces native, editable Scratch blocks.
+ * Imported JavaScript is never executed.
  */
 
 import ScratchBlocks from 'scratch-blocks';
-
 
 const IDENTIFIER = '[A-Za-z_$][A-Za-z0-9_$]*';
 
@@ -19,15 +22,13 @@ const DECLARATION = new RegExp(
 );
 
 const ASSIGNMENT = new RegExp(
-    `^(${IDENTIFIER})\\s*(=|\\+=|-=)\\s*(.+)$`
+    `^(${IDENTIFIER})\\s*(\\+=|-=|\\*=|/=|=)\\s*(.+)$`
 );
 
 const INCREMENT = new RegExp(
     `^(${IDENTIFIER})(\\+\\+|--)$`
 );
 
-
-// Escape values before inserting them into XML.
 const escapeXML = value => String(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -35,78 +36,306 @@ const escapeXML = value => String(value)
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 
+const makeId = () =>
+    `jsimport_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
-// Only accept simple numeric and string literals.
-const parseLiteral = expression => {
-    const text = expression.trim();
 
-    // Numbers
-    if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
-        return text;
-    }
+// --------------------------------------------------
+// Expression tokenizer
+// --------------------------------------------------
 
-    // Double-quoted strings
-    if (/^"(?:[^"\\]|\\.)*"$/.test(text)) {
-        try {
-            const value = JSON.parse(text);
+const tokenize = expression => {
+    const tokens = [];
+    let position = 0;
 
-            if (typeof value === 'string') {
-                return value;
+    while (position < expression.length) {
+        const remaining = expression.slice(position);
+
+        const whitespace = remaining.match(/^\s+/);
+
+        if (whitespace) {
+            position += whitespace[0].length;
+        } else {
+            const token = remaining.match(
+                /^(?:([A-Za-z_$][A-Za-z0-9_$]*)|((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|([()+*/-]))/
+            );
+
+            if (!token) {
+                throw new Error(
+                    `Unexpected character at position ${position + 1}: ` +
+                    remaining[0]
+                );
             }
-        } catch (error) {
-            throw new Error(`Invalid string: ${text}`, {cause: error});
+
+            if (token[1]) {
+                tokens.push({type: 'identifier', value: token[1]});
+            } else if (token[2]) {
+                if (!Number.isFinite(Number(token[2]))) {
+                    throw new Error('Number is too large');
+                }
+
+                tokens.push({type: 'number', value: token[2]});
+            } else if (token[3]) {
+                tokens.push({type: 'string', value: token[3]});
+            } else {
+                tokens.push({type: 'operator', value: token[4]});
+            }
+
+            position += token[0].length;
         }
     }
 
-    // Simple single-quoted strings
-    if (/^'(?:[^'\\]|\\['\\])*'$/.test(text)) {
-        return text.slice(1, -1)
-            .replace(/\\'/g, "'")
-            .replace(/\\\\/g, '\\');
+    tokens.push({type: 'end', value: ''});
+
+    return tokens;
+};
+
+
+// --------------------------------------------------
+// Expression parser
+// --------------------------------------------------
+
+const parseExpression = expression => {
+    const tokens = tokenize(expression);
+    let position = 0;
+
+    const current = () => tokens[position];
+
+    const consume = () => {
+        const token = current();
+        position++;
+        return token;
+    };
+
+    const precedence = operator => {
+        switch (operator) {
+        case '+':
+        case '-':
+            return 1;
+        case '*':
+        case '/':
+            return 2;
+        default:
+            return -1;
+        }
+    };
+
+    const parsePrimary = () => {
+        const token = consume();
+
+        if (token.type === 'number') {
+            return {
+                type: 'number',
+                value: token.value
+            };
+        }
+
+        if (token.type === 'string') {
+            let value;
+
+            if (token.value.startsWith('"')) {
+                try {
+                    value = JSON.parse(token.value);
+                } catch (error) {
+                    throw new Error('Invalid string literal', {cause: error});
+                }
+            } else {
+                value = token.value.slice(1, -1)
+                    .replace(/\\'/g, "'")
+                    .replace(/\\\\/g, '\\');
+            }
+
+            return {
+                type: 'string',
+                value
+            };
+        }
+
+        if (token.type === 'identifier') {
+            return {
+                type: 'variable',
+                name: token.value
+            };
+        }
+
+        if (token.value === '(') {
+            const expressionNode = parseBinary(0);
+
+            if (current().value !== ')') {
+                throw new Error('Missing closing parenthesis');
+            }
+
+            consume();
+            return expressionNode;
+        }
+
+        if (token.value === '-') {
+            return {
+                type: 'binary',
+                operator: '-',
+                left: {
+                    type: 'number',
+                    value: '0'
+                },
+                right: parsePrimary()
+            };
+        }
+
+        if (token.value === '+') {
+            return parsePrimary();
+        }
+
+        throw new Error(`Unexpected token: ${token.value}`);
+    };
+
+    const parseBinary = minimumPrecedence => {
+        let left = parsePrimary();
+
+        while (true) {
+            const token = current();
+            const priority = precedence(token.value);
+
+            if (priority < minimumPrecedence) {
+                break;
+            }
+
+            consume();
+
+            const right = parseBinary(priority + 1);
+
+            left = {
+                type: 'binary',
+                operator: token.value,
+                left,
+                right
+            };
+        }
+
+        return left;
+    };
+
+    const result = parseBinary(0);
+
+    if (current().type !== 'end') {
+        throw new Error(
+            `Unexpected token: ${current().value}`
+        );
     }
 
-    throw new Error(
-        `Unsupported value: ${text}. ` +
-        'Only literal numbers and strings are supported.'
-    );
+    return result;
 };
 
 
-// Generate a unique identifier for new Scratch variables.
-const makeId = () => {
-    return `jsimport_${Date.now()}_${Math.random()
-        .toString(36)
-        .slice(2)}`;
+// --------------------------------------------------
+// Expression validation
+// --------------------------------------------------
+
+const validateExpression = (expression, variables) => {
+    if (expression.type === 'variable') {
+        if (!variables[expression.name]) {
+            throw new Error(
+                `Unknown variable "${expression.name}"`
+            );
+        }
+
+        return;
+    }
+
+    if (expression.type === 'binary') {
+        validateExpression(expression.left, variables);
+        validateExpression(expression.right, variables);
+
+        if (
+            expression.left.type === 'string' ||
+            expression.right.type === 'string'
+        ) {
+            throw new Error(
+                'String arithmetic is not supported yet'
+            );
+        }
+    }
 };
 
 
-// Create a Scratch variable assignment block.
-const createSetBlock = (name, id, value) => `
-    <block type="data_setvariableto">
-        <field name="VARIABLE" id="${escapeXML(id)}">${escapeXML(name)}</field>
-        <value name="VALUE">
-            <shadow type="text">
-                <field name="TEXT">${escapeXML(value)}</field>
-            </shadow>
-        </value>
-    </block>
-`;
+// --------------------------------------------------
+// Convert expression AST into Scratch XML
+// --------------------------------------------------
 
-
-// Create a Scratch change-variable block.
-const createChangeBlock = (name, id, value) => `
-    <block type="data_changevariableby">
-        <field name="VARIABLE" id="${escapeXML(id)}">${escapeXML(name)}</field>
-        <value name="VALUE">
+const expressionToXML = (expression, variables) => {
+    switch (expression.type) {
+    case 'number':
+        return `
             <shadow type="math_number">
-                <field name="NUM">${escapeXML(value)}</field>
+                <field name="NUM">${escapeXML(expression.value)}</field>
             </shadow>
+        `;
+
+    case 'string':
+        return `
+            <shadow type="text">
+                <field name="TEXT">${escapeXML(expression.value)}</field>
+            </shadow>
+        `;
+
+    case 'variable': {
+        const variable = variables[expression.name];
+
+        return `
+            <block type="data_variable">
+                <field name="VARIABLE" id="${escapeXML(variable.id)}">${escapeXML(variable.name)}</field>
+            </block>
+        `;
+    }
+
+    case 'binary': {
+        const operators = {
+            '+': 'operator_add',
+            '-': 'operator_subtract',
+            '*': 'operator_multiply',
+            '/': 'operator_divide'
+        };
+
+        const opcode = operators[expression.operator];
+
+        if (!opcode) {
+            throw new Error(
+                `Unsupported operator: ${expression.operator}`
+            );
+        }
+
+        return `
+            <block type="${opcode}">
+                <value name="NUM1">
+                    ${expressionToXML(expression.left, variables)}
+                </value>
+                <value name="NUM2">
+                    ${expressionToXML(expression.right, variables)}
+                </value>
+            </block>
+        `;
+    }
+
+    default:
+        throw new Error('Unknown expression type');
+    }
+};
+
+
+// --------------------------------------------------
+// Scratch assignment blocks
+// --------------------------------------------------
+
+const createSetBlock = (variable, expression, variables) => `
+    <block type="data_setvariableto">
+        <field name="VARIABLE" id="${escapeXML(variable.id)}">${escapeXML(variable.name)}</field>
+        <value name="VALUE">
+            ${expressionToXML(expression, variables)}
         </value>
     </block>
 `;
 
 
-// Connect blocks into a single Scratch stack.
+// Connect blocks into a Scratch stack.
 const connectBlocks = blocks => {
     if (!blocks.length) {
         return '';
@@ -115,9 +344,6 @@ const connectBlocks = blocks => {
     let result = blocks[blocks.length - 1];
 
     for (let i = blocks.length - 2; i >= 0; i--) {
-        const position = result.lastIndexOf('</block>');
-
-        // The next block must be inside the previous block.
         const current = blocks[i];
         const closing = current.lastIndexOf('</block>');
 
@@ -127,17 +353,16 @@ const connectBlocks = blocks => {
             result +
             '</next>' +
             current.slice(closing);
-
-        if (position < 0) {
-            throw new Error('Invalid generated block');
-        }
     }
 
     return result;
 };
 
 
-// Parse the supported subset before changing the workspace.
+// --------------------------------------------------
+// Statement parser
+// --------------------------------------------------
+
 const parseSource = source => {
     const statements = [];
     const lines = source.split(/\r?\n/);
@@ -149,14 +374,12 @@ const parseSource = source => {
             return;
         }
 
-        const pieces = trimmed.split(';');
+        trimmed.split(';').forEach(piece => {
+            const text = piece.trim();
 
-        pieces.forEach(piece => {
-            const statement = piece.trim();
-
-            if (statement) {
+            if (text) {
                 statements.push({
-                    text: statement,
+                    text,
                     line: index + 1
                 });
             }
@@ -170,7 +393,6 @@ const parseSource = source => {
 const convertStatement = (statement, variables) => {
     const code = statement.text;
 
-    // Variable declaration
     const declaration = code.match(DECLARATION);
 
     if (declaration) {
@@ -178,12 +400,9 @@ const convertStatement = (statement, variables) => {
 
         if (variables[name] && variables[name].declared) {
             throw new Error(
-                `Line ${statement.line}: Variable "${name}" is already declared`
+                `Variable "${name}" is already declared`
             );
         }
-
-        const value = declaration[3] ?
-            parseLiteral(declaration[3]) : '0';
 
         if (!variables[name]) {
             variables[name] = {
@@ -196,14 +415,20 @@ const convertStatement = (statement, variables) => {
             variables[name].declared = true;
         }
 
+        const expression = declaration[3] ?
+            parseExpression(declaration[3]) :
+            {type: 'number', value: '0'};
+
+        validateExpression(expression, variables);
+
         return {
             type: 'set',
             name,
-            value
+            expression,
+            line: statement.line
         };
     }
 
-    // Regular assignment
     const assignment = code.match(ASSIGNMENT);
 
     if (assignment) {
@@ -212,48 +437,41 @@ const convertStatement = (statement, variables) => {
 
         if (!variables[name]) {
             throw new Error(
-                `Line ${statement.line}: Unknown variable "${name}"`
+                `Unknown variable "${name}"`
             );
         }
 
-        const value = parseLiteral(assignment[3]);
+        let expression = parseExpression(assignment[3]);
 
-        if (operator === '+=') {
-            if (isNaN(Number(value))) {
-                throw new Error(
-                    `Line ${statement.line}: += requires a number`
-                );
-            }
+        if (operator !== '=') {
+            const operatorMap = {
+                '+=': '+',
+                '-=': '-',
+                '*=': '*',
+                '/=': '/'
+            };
 
-            return {
-                type: 'change',
-                name,
-                value
+            expression = {
+                type: 'binary',
+                operator: operatorMap[operator],
+                left: {
+                    type: 'variable',
+                    name
+                },
+                right: expression
             };
         }
 
-        if (operator === '-=') {
-            if (isNaN(Number(value))) {
-                throw new Error(
-                    `Line ${statement.line}: -= requires a number`
-                );
-            }
-
-            return {
-                type: 'change',
-                name,
-                value: String(-Number(value))
-            };
-        }
+        validateExpression(expression, variables);
 
         return {
             type: 'set',
             name,
-            value
+            expression,
+            line: statement.line
         };
     }
 
-    // Increment or decrement
     const increment = code.match(INCREMENT);
 
     if (increment) {
@@ -261,14 +479,26 @@ const convertStatement = (statement, variables) => {
 
         if (!variables[name]) {
             throw new Error(
-                `Line ${statement.line}: Unknown variable "${name}"`
+                `Unknown variable "${name}"`
             );
         }
 
         return {
-            type: 'change',
+            type: 'set',
             name,
-            value: increment[2] === '++' ? '1' : '-1'
+            expression: {
+                type: 'binary',
+                operator: increment[2] === '++' ? '+' : '-',
+                left: {
+                    type: 'variable',
+                    name
+                },
+                right: {
+                    type: 'number',
+                    value: '1'
+                }
+            },
+            line: statement.line
         };
     }
 
@@ -278,18 +508,23 @@ const convertStatement = (statement, variables) => {
 };
 
 
-// Public importer function.
+// --------------------------------------------------
+// Main importer
+// --------------------------------------------------
+
 export const importJavaScript = (source, vm) => {
     const target = vm.editingTarget;
 
     if (!target || target.isStage) {
-        throw new Error('Select a sprite before importing JavaScript.');
+        throw new Error(
+            'Please select a sprite before importing JavaScript.'
+        );
     }
 
     const workspace = ScratchBlocks.getMainWorkspace();
 
     if (!workspace) {
-        throw new Error('Scratch workspace is not available.');
+        throw new Error('Scratch workspace is unavailable.');
     }
 
     const statements = parseSource(source);
@@ -300,7 +535,7 @@ export const importJavaScript = (source, vm) => {
 
     const variables = {};
 
-    // Reuse existing variables where possible.
+    // Reuse existing sprite variables.
     Object.values(target.variables).forEach(variable => {
         if (variable.type === '') {
             variables[variable.name] = {
@@ -312,60 +547,55 @@ export const importJavaScript = (source, vm) => {
         }
     });
 
-    // Convert everything before modifying the workspace.
-    const operations = statements.map(statement =>
-        convertStatement(statement, variables)
-    );
+    // Convert and validate before changing the workspace.
+    const operations = statements.map(statement => {
+        try {
+            return convertStatement(statement, variables);
+        } catch (error) {
+            throw new Error(
+                `Line ${statement.line}: ${error.message}`,
+                {cause: error}
+            );
+        }
+    });
 
     const blocks = operations.map(operation => {
         const variable = variables[operation.name];
 
-        if (operation.type === 'change') {
-            return createChangeBlock(
-                variable.name,
-                variable.id,
-                operation.value
-            );
-        }
-
         return createSetBlock(
-            variable.name,
-            variable.id,
-            operation.value
+            variable,
+            operation.expression,
+            variables
         );
     });
 
-    const variableXML = Object.values(variables)
-        .filter(variable => variable.isNew)
-        .map(variable => `
-            <variable
-                type=""
-                id="${escapeXML(variable.id)}"
-                islocal="true"
-                iscloud="false"
-            >${escapeXML(variable.name)}</variable>
-        `)
-        .join('');
+    const newVariables = Object.values(variables)
+        .filter(variable => variable.isNew);
 
-    const scriptXML = connectBlocks(blocks);
+    const variableXML = newVariables.map(variable => `
+        <variable
+            type=""
+            id="${escapeXML(variable.id)}"
+            islocal="true"
+            iscloud="false"
+        >${escapeXML(variable.name)}</variable>
+    `).join('');
 
     const xml = `
         <xml xmlns="http://www.w3.org/1999/xhtml">
             <variables>
                 ${variableXML}
             </variables>
-            ${scriptXML}
+            ${connectBlocks(blocks)}
         </xml>
     `;
 
     const dom = ScratchBlocks.Xml.textToDom(xml);
 
-    // Add the new blocks to the current sprite's workspace.
     ScratchBlocks.Xml.domToWorkspace(dom, workspace);
 
     return {
         statements: operations.length,
-        variables: Object.values(variables)
-            .filter(variable => variable.isNew).length
+        variables: newVariables.length
     };
 };
